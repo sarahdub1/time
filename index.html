@@ -411,6 +411,10 @@ ul.sources li > .copy-btn { margin: 6px 0 0 18px; }
 ul.sources li > .copy-btn { display: none; }
 @media (max-width: 640px) { .bar.collapsed .chip-grid { display: none; } }
 
+/* v1.09: what period the charts show */
+.basis { display: inline-block; margin: 12px 0 0; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line, rgba(27,33,64,.18)); font-size: 14px; line-height: 1.4; color: var(--ink); font-weight: 500; }
+@media (max-width: 640px) { .basis { border-radius: 10px; font-size: 13px; } }
+
 /* standalone web version: sources are real links */
 ul.sources a.src-link { color: var(--band-ink); text-decoration: underline; text-decoration-color: currentColor; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 ul.sources a.src-link:hover, ul.sources a.src-link:focus-visible { color: var(--band-accent, #FFD66B); }
@@ -515,6 +519,15 @@ window.TIME_MAP = {"w":1000,"h":470,"k":185.013,"tx":500,"ty":272.521,"d":["M993
   function isSouth(id) { return state.places[id].lat < 0; }
   function doyPos(doy) { return 1 + (doy - 15.2) / 30.44; }                      // day of year -> month position (1 = mid Jan)
   function todayPos() { var d = new Date(), st = new Date(d.getFullYear(), 0, 0); return doyPos(Math.floor((d - st) / 864e5)); }
+  // rolling 13-month axis: this month last year (slot 1) to this month (slot 13), so today sits on the right
+  function curMonth() { return new Date().getMonth() + 1; }
+  function slotOf(p) { var q = p - curMonth(); while (q < -0.5) { q += 12; } while (q >= 11.5) { q -= 12; } return q + 1; }
+  function roll(arr) {
+    var o = arr.map(function (p) { var c = Object.assign({}, p); c._p0 = p.p; c.p = slotOf(p.p); return c; });
+    var lead = o.filter(function (c) { return c.p < 1.5; }).map(function (c) { var d = Object.assign({}, c); d.p += 12; return d; });
+    return o.concat(lead).sort(function (a, b) { return a.p - b.p; });
+  }
+  function rollTick(i) { return INITIAL[(curMonth() - 1 + i) % 12]; }
   function todayLabel() { var d = new Date(); return 'Today, ' + ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()] + ' ' + ('0' + d.getDate()).slice(-2) + '-' + MON[d.getMonth()] + '-' + d.getFullYear(); }
   function summerDoy(id) { return isSouth(id) ? DEC_SOL : JUNE_SOL; }
   function summerMonth(id) { return isSouth(id) ? 12 : 6; }
@@ -716,7 +729,7 @@ window.TIME_MAP = {"w":1000,"h":470,"k":185.013,"tx":500,"ty":272.521,"d":["M993
   }
   function drawCell(host, id, cfg, rg) {
     var W = width(host), H = cfg.height || 150, pad = { l: cfg.ownScale ? 10 : 32, r: 10, t: 8, b: 20 };
-    var xd = cfg.xDomain || [0.5, 12.5];
+    var xd = cfg.xDomain || [0.5, 13.5];
     var x = scale(xd[0], xd[1], pad.l, W - pad.r), y = scale(rg[0], rg[1], H - pad.b, pad.t);
     var sv = svg(W, H, cfg.title + ', ' + cityName(id)); var g = s('g'); sv.appendChild(g);
     (cfg.ownScale ? [] : ticks(rg[0], rg[1], 3)).forEach(function (v) {
@@ -725,33 +738,33 @@ window.TIME_MAP = {"w":1000,"h":470,"k":185.013,"tx":500,"ty":272.521,"d":["M993
     });
     if (cfg.xTicks) { cfg.xTicks(g, x, H - pad.b); }
     else {
-      INITIAL.forEach(function (t, i) { g.appendChild(s('text', { x: x(i + 1), y: H - pad.b + 14, 'text-anchor': 'middle', class: 'tick' }, t)); });
+      for (var ti = 0; ti < 13; ti++) { g.appendChild(s('text', { x: x(ti + 1), y: H - pad.b + 14, 'text-anchor': 'middle', class: 'tick' }, rollTick(ti))); }
     }
-    if (cfg.bgBand) { var bg = cfg.bgBand(id); g.appendChild(s('path', { d: area(bg.hi, bg.lo, x, y), class: 'bgband' })); }
+    if (cfg.bgBand) { var bg = cfg.bgBand(id); bg = { hi: roll(bg.hi), lo: roll(bg.lo) }; g.appendChild(s('path', { d: area(bg.hi, bg.lo, x, y), class: 'bgband' })); }
     if (cfg.zeroLine) {
       g.appendChild(s('line', { x1: pad.l, x2: W - pad.r, y1: y(0), y2: y(0), class: 'axisline' }));
       if (cfg.zeroLabel) { g.appendChild(s('text', { x: W - pad.r, y: y(0) + 13, 'text-anchor': 'end', class: 'tick zero-lab' }, cfg.zeroLabel)); }
     }
     if (cfg.today !== false) {
-      var tp = x(todayPos());
+      var ts = slotOf(todayPos()); if (ts < 1.5) { ts += 12; } var tp = x(ts);
       g.appendChild(s('line', { x1: tp, x2: tp, y1: pad.t, y2: H - pad.b, class: 'today' }));
     }
-    var ser = cfg.series(id);
+    var ser = roll(cfg.series(id));
     if (cfg.ghostSeries) {
-      g.appendChild(s('path', { d: line(cfg.ghostSeries(id).map(function (p) { return [x(p.p), y(p.v)]; })), fill: 'none', class: 'ghost', 'stroke-width': 2, 'stroke-linejoin': 'round' }));
+      g.appendChild(s('path', { d: line(roll(cfg.ghostSeries(id)).map(function (p) { return [x(p.p), y(p.v)]; })), fill: 'none', class: 'ghost', 'stroke-width': 2, 'stroke-linejoin': 'round' }));
     }
     if (cfg.kind === 'bar') {
       var bw = Math.max(2, (x(2) - x(1)) * 0.68);
       ser.forEach(function (p) { g.appendChild(s('rect', { x: x(p.p) - bw / 2, y: y(Math.max(0, p.v)), width: bw, height: Math.abs(y(p.v) - y(0)), rx: 1.5, fill: colourOf(id) })); });
     } else {
-      if (cfg.band) { var b = cfg.band(id); g.appendChild(s('path', { d: area(b.hi, b.lo, x, y), fill: colourOf(id), opacity: cfg.noLine ? 0.45 : 0.22 })); }
+      if (cfg.band) { var b = cfg.band(id); b = { hi: roll(b.hi), lo: roll(b.lo) }; g.appendChild(s('path', { d: area(b.hi, b.lo, x, y), fill: colourOf(id), opacity: cfg.noLine ? 0.45 : 0.22 })); }
       if (!cfg.noLine) { g.appendChild(s('path', { d: line(ser.map(function (p) { return [x(p.p), y(p.v)]; })), fill: 'none', stroke: colourOf(id), 'stroke-width': 2.5, 'stroke-linejoin': 'round' })); }
     }
     if (cfg.extra) {
-      g.appendChild(s('path', { d: line(cfg.extra(id).map(function (p) { return [x(p.p), y(p.v)]; })), fill: 'none', stroke: colourOf(id), 'stroke-width': 1.6, 'stroke-dasharray': '4 3' }));
+      g.appendChild(s('path', { d: line(roll(cfg.extra(id)).map(function (p) { return [x(p.p), y(p.v)]; })), fill: 'none', stroke: colourOf(id), 'stroke-width': 1.6, 'stroke-dasharray': '4 3' }));
     }
     if (cfg.dots !== false) {
-      (cfg.dotPoints ? cfg.dotPoints(id) : ser.filter(function (p) { return p.p === 6 || p.p === 12; }).map(function (p) { return { p: p.p, v: p.v, summer: p.p === summerMonth(id) }; })).forEach(function (p) {
+      (cfg.dotPoints ? roll(cfg.dotPoints(id)) : ser.filter(function (p) { return p._p0 === 6 || p._p0 === 12; }).map(function (p) { return { p: p.p, v: p.v, summer: p._p0 === summerMonth(id) }; })).forEach(function (p) {
         g.appendChild(s('circle', { cx: x(p.p), cy: y(p.v), r: 4.5, fill: p.summer ? colourOf(id) : 'var(--bg)', stroke: colourOf(id), 'stroke-width': 2.2 }));
       });
     }
@@ -764,10 +777,10 @@ window.TIME_MAP = {"w":1000,"h":470,"k":185.013,"tx":500,"ty":272.521,"d":["M993
         g.appendChild(s('text', { x: x(p.p) + (i ? -2 : 2), y: y(p.v) + (above ? -9 : 16), 'text-anchor': i ? 'end' : 'start', class: 'end-lab' }, cfg.endLabels(p, i)));
       });
     }
-    var pts = cfg.tipPoints ? cfg.tipPoints(id) : ser;
+    var pts = cfg.tipPoints ? roll(cfg.tipPoints(id)) : ser;
     var cw = (x(xd[1]) - x(xd[0])) / Math.max(1, pts.length);
     pts.forEach(function (p) {
-      var t = cfg.tipFor(id, p);
+      var t = cfg.tipFor(id, Object.assign({}, p, { p: p._p0 }));
       var hit = s('rect', { x: x(p.p) - cw / 2, y: pad.t, width: cw, height: H - pad.b - pad.t, fill: 'transparent' });
       g.appendChild(tipOn(hit, t[0], t[1], cfg.focusAll !== false));
     });
@@ -796,6 +809,10 @@ window.TIME_MAP = {"w":1000,"h":470,"k":185.013,"tx":500,"ty":272.521,"d":["M993
     return sec;
   }
 
+  function basis(sec, weather) {
+    var m = MON[curMonth() - 1];
+    sec.appendChild(el('p', 'basis', (weather ? 'A typical year, not this year: each month is the avg of ' + NOW_FROM + ' to ' + NOW_TO + '.' : 'The same every year: daylight is set by the sun, not the weather.') + ' Charts run ' + m + ' to ' + m + ', with today on the right.'));
+  }
   // ---------- hero: night-navy header band with a round photo, then longest day above shortest day per city ----------
   function hero(page) {
     var ids = state.cities;
@@ -1003,6 +1020,7 @@ window.TIME_MAP = {"w":1000,"h":470,"k":185.013,"tx":500,"ty":272.521,"d":["M993
     var sec = chapter(page, 'sun', '01 · Daylight',
       'The further from the equator, the bigger the gap between the longest and shortest day',
       'North of the equator the longest day is 21 June; south of it, 21 December. ' + cityName(big) + ' swings ' + hm(swing(big)) + ' between its solstices; ' + cityName(small) + ' ' + (swing(small) < 1 ? 'just ' + Math.round(swing(small) * 60) + ' minutes' : hm(swing(small))) + '.');
+    basis(sec, false);
     worldMap(sec);
     solsticeCards(sec);
     var wb = (function () {
@@ -1056,7 +1074,8 @@ window.TIME_MAP = {"w":1000,"h":470,"k":185.013,"tx":500,"ty":272.521,"d":["M993
     var hottest = byMax(ids, hot), coldest = byMin(ids, cold);
     var sec = chapter(page, 'heat', '02 · Temperature',
       cityName(hottest) + ' has the hottest days' + (coldest === hottest ? ' and the coldest nights' : ', ' + cityName(coldest) + ' the coldest nights'),
-      'A typical day in each month, averaged over the latest 30 years (' + NOW_FROM + ' to ' + NOW_TO + '), on one shared scale.');
+      'A typical day in each month, on one shared scale.');
+    basis(sec, true);
     cardsRow(sec, function (id) {
       var hi = months(id, 'AvgHigh_C'), lo = months(id, 'AvgLow_C');
       var hm_ = hi.indexOf(Math.max.apply(null, hi)), lm = lo.indexOf(Math.min.apply(null, lo));
@@ -1080,6 +1099,7 @@ window.TIME_MAP = {"w":1000,"h":470,"k":185.013,"tx":500,"ty":272.521,"d":["M993
     var sec = chapter(page, 'rain', '03 · Humidity and rain',
       cityName(wet) + ' is the wettest, with ' + fmt(yearRain(wet), 0) + ' mm of rain in a typical year' + (sticky === wet ? ', and the stickiest too' : '. ' + cityName(sticky) + ' feels the stickiest'),
       'Stickiness goes by dew point, not relative humidity: cold, damp air can read high on humidity without feeling sticky.');
+    basis(sec, true);
     cardsRow(sec, function (id) {
       var r = yearRain(id), days = months(id, 'RainyDays').reduce(function (a, b) { return a + b; }, 0);
       return [fmt(r, 0) + ' mm', ['of rain a year', fmt(r / 12, 0) + ' mm a month, avg', fmt(days, 0) + ' rainy days']];
@@ -1108,7 +1128,8 @@ window.TIME_MAP = {"w":1000,"h":470,"k":185.013,"tx":500,"ty":272.521,"d":["M993
     var windy = byMax(ids, function (id) { return avg(id, 'Wind_kmh'); });
     var sec = chapter(page, 'sky', '04 · Sunshine, UV, cloud and wind',
       cityName(sunny) + ' gets the most sunshine. ' + (windy === sunny ? 'It’s also the windiest.' : cityName(windy) + ' is the windiest.'),
-      'Typical months over the latest 30 years (' + NOW_FROM + ' to ' + NOW_TO + ').');
+      null);
+    basis(sec, true);
     cardsRow(sec, function (id) {
       var wind = fmt(avg(id, 'Wind_kmh'), 1) + ' km/h wind';
       if (sunKey) {
